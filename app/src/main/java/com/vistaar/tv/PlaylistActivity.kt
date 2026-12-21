@@ -4,15 +4,21 @@ import android.app.Activity
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.EditorInfo
+import android.text.InputType
+import android.text.TextWatcher
+import android.text.Editable
 import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Free TV playlist: pick an iptv-org country playlist or type any M3U link with the on-screen keyboard. The old list is kept if the new one fails. */
+/** Free TV playlist: pick an iptv-org country playlist or type any M3U link with the Android keyboard. The old list is kept if the new one fails. */
 class PlaylistActivity : Activity(), RemoteText {
     override fun onRemoteText(s: String) { url = s.trim().take(300); update() }
-    private lateinit var urlText: TextView
+    private lateinit var urlText: EditText
     private lateinit var status: TextView
     private var url = ""
     private var busy = false
@@ -25,28 +31,41 @@ class PlaylistActivity : Activity(), RemoteText {
         Store.init(this)
         url = Store.playlistUrl
 
-        urlText = txt("", 26, N.TEXT, 500, mono = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.START }
+        // Use Android's native editable field so the device/IME keyboard opens.
+        urlText = EditText(this).apply {
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(N.TEXT)
+            setHintTextColor(N.DIM)
+            typeface = android.graphics.Typeface.MONOSPACE
+            hint = "https:// Paste M3U playlist URL"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            isFocusable = true
+            isFocusableInTouchMode = true
+            showSoftInputOnFocus = true
+            background = null
+            setPadding(0, 0, 0, 0)
+            setText(url)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    url = s?.toString()?.trim()?.take(300) ?: ""
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+            setOnClickListener {
+                requestFocus()
+                post {
+                    (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+                        .showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        }
         status = txt("", 20, N.MUTED)
         val box = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(px(24), px(12), px(24), px(12)); background = rr(N.SURFACE, px(20), 0x995AA9FF.toInt(), px(2))
             addView(urlText, LinearLayout.LayoutParams(-1, -2))
-        }
-        fun key(label: String?, ico: Int?, click: () -> Unit) = FrameLayout(this).apply {
-            focusSkin(px(14), N.SURFACE, 1.06f); setOnClickListener { click() }
-            if (ico != null) addView(icon(ico, 28, N.TEXT, "p"), FrameLayout.LayoutParams(px(28), px(28), Gravity.CENTER))
-            else addView(txt(label!!, if (label.length > 1) 20 else 26, N.TEXT, 500, tag = "p"), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        }
-        fun row(vararg items: Pair<View, Float>) = LinearLayout(this).apply {
-            noClip(); items.forEachIndexed { i, (v, w) -> addView(v, LinearLayout.LayoutParams(0, px(64), w).apply { if (i > 0) marginStart = px(10) }) }
-        }
-        val keyboard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; noClip()
-            "abcdefghijklmnopqrstuvwxyz0123456789".chunked(9).forEach { r ->
-                addView(row(*r.map { c -> key(c.toString().uppercase(), null) { type(c.toString()) } to 1f }.toTypedArray()), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
-            }
-            addView(row(*":/.-_?=&%".map { c -> key(c.toString(), null) { type(c.toString()) } to 1f }.toTypedArray()), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
-            addView(row(key("https://", null) { url = "https://"; update() } to 2f, key(null, R.drawable.ic_backspace) { if (url.isNotEmpty()) { url = url.dropLast(1); update() } } to 1f,
-                key("Clear", null) { url = ""; update() } to 1f), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
         }
         val use = LinearLayout(this).apply {
             gravity = Gravity.CENTER; focusSkin(px(16), N.TEXT, 1.03f)
@@ -81,7 +100,6 @@ class PlaylistActivity : Activity(), RemoteText {
                 // Keep Apply visible above the on-screen keyboard on smaller displays.
                 addView(use, LinearLayout.LayoutParams(-1, px(72)).apply { topMargin = px(12) })
                 addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
-                addView(keyboard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(12) })
             }, FrameLayout.LayoutParams(px(1000), -1).apply { setMargins(px(96), px(150), 0, 0) })
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; noClip()
@@ -92,9 +110,12 @@ class PlaylistActivity : Activity(), RemoteText {
         update()
     }
 
-    private fun type(s: String) { if (url.length < 200) { url += s; update() } }
-
-    private fun update() { urlText.text = url.ifEmpty { "https://" }; urlText.setTextColor(if (url.isEmpty()) N.DIM else N.TEXT) }
+    private fun update() {
+        if (urlText.text.toString() != url) {
+            urlText.setText(url)
+            urlText.setSelection(urlText.text.length)
+        }
+    }
 
     private fun apply(link: String) {
         if (busy) return
